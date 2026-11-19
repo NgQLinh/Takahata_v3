@@ -7,6 +7,7 @@ import { loginAsync } from "../services/auth/LoginService";
 import { LoginRequest } from "../types";
 import { ApiError } from "../types/common/ApiError";
 import { toast } from "react-toastify";
+import { setLoggedInUsername } from "../utilities/AuthUser";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -35,6 +36,7 @@ export default function LoginPage() {
 
         localStorage.setItem("access_token", res.accessToken);
         localStorage.setItem("refresh_token", res.refreshToken);
+        setLoggedInUsername(values.userName);
 
         if (!res.roles) return;
 

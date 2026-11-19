@@ -52,6 +52,7 @@ import "./WorkerPage.css";
 import { ApiError } from "@/app/types/common/ApiError";
 import { getStatusTag } from "@/app/utilities/UtilityState";
 import { getDisplayProcessEndTime } from "@/app/utilities/ProcessTime";
+import { getLoggedInUsername } from "@/app/utilities/AuthUser";
 
 type ProcessingFormValues = {
   startTime: number;
@@ -68,6 +69,9 @@ type MaintenanceFormValues = {
 };
 
 export default function WorkerPage() {
+  const [loggedInUsername] = useState(() =>
+    typeof window !== "undefined" ? getLoggedInUsername() : "",
+  );
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
   const [total, setTotal] = useState(100);
@@ -265,17 +269,24 @@ export default function WorkerPage() {
   useEffect(() => {
     if (isMaintenanceProcess) {
       maintenanceForm.setFieldsValue({
-        performedBy: selectedProcess?.performedBy ?? "",
+        performedBy: loggedInUsername,
       });
     } else {
       maintenanceForm.resetFields();
+      maintenanceForm.setFieldsValue({ performedBy: loggedInUsername });
     }
   }, [
     isMaintenanceProcess,
     maintenanceForm,
     selectedProcess?.id,
-    selectedProcess?.performedBy,
+    loggedInUsername,
   ]);
+
+  useEffect(() => {
+    processingForm.setFieldsValue({
+      performedBy: loggedInUsername,
+    });
+  }, [processingForm, selectedProcess?.id, loggedInUsername]);
 
   // Ma trận trạng thái:
   // Planned -> được bắt đầu.
@@ -471,14 +482,13 @@ export default function WorkerPage() {
       return;
     }
 
-    let values: ProcessingFormValues;
-
     try {
-      values = await processingForm.validateFields();
+      await processingForm.validateFields(["performedBy"]);
     } catch {
       // Form không hợp lệ: Ant Design tự hiển thị message tại field.
       return;
     }
+    const values = processingForm.getFieldsValue();
     setProcessingAction("pause");
 
     try {
@@ -486,7 +496,7 @@ export default function WorkerPage() {
         machineId: selectedMachine.id,
         processId: selectedProcess.id,
         partId: selectedProcess.partId,
-        processedQuantity: values.processedQuantity,
+        processedQuantity: values.processedQuantity ?? 0,
         performedBy: values.performedBy,
         workerNote: values.workerNote,
         programmingTime: values.programmingTime,
@@ -978,6 +988,7 @@ export default function WorkerPage() {
                           <Input
                             maxLength={100}
                             placeholder="Nhập tên người thực hiện"
+                            disabled
                           />
                         </Form.Item>
                       </Form>
@@ -1199,6 +1210,7 @@ export default function WorkerPage() {
                             processedQuantity: 0,
                             programmingTime: 0,
                             note: "",
+                            performedBy: loggedInUsername,
                           }}
                         >
                           <Row gutter={[12, 0]}>
@@ -1227,6 +1239,7 @@ export default function WorkerPage() {
                                   className="w-100"
                                   placeholder="Nhập tên người thực hiện"
                                   maxLength={100}
+                                  disabled
                                 />
                               </Form.Item>
                             </Col>
