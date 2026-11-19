@@ -269,17 +269,16 @@ export default function WorkerPage() {
   useEffect(() => {
     if (isMaintenanceProcess) {
       maintenanceForm.setFieldsValue({
-        performedBy: loggedInUsername,
+        performedBy: selectedProcess?.performedBy ?? "",
       });
     } else {
       maintenanceForm.resetFields();
-      maintenanceForm.setFieldsValue({ performedBy: loggedInUsername });
     }
   }, [
     isMaintenanceProcess,
     maintenanceForm,
     selectedProcess?.id,
-    loggedInUsername,
+    selectedProcess?.performedBy,
   ]);
 
   useEffect(() => {
@@ -496,7 +495,7 @@ export default function WorkerPage() {
         machineId: selectedMachine.id,
         processId: selectedProcess.id,
         partId: selectedProcess.partId,
-        processedQuantity: values.processedQuantity ?? 0,
+        processedQuantity: 0,
         performedBy: values.performedBy,
         workerNote: values.workerNote,
         programmingTime: values.programmingTime,
@@ -988,7 +987,6 @@ export default function WorkerPage() {
                           <Input
                             maxLength={100}
                             placeholder="Nhập tên người thực hiện"
-                            disabled
                           />
                         </Form.Item>
                       </Form>
@@ -1239,7 +1237,6 @@ export default function WorkerPage() {
                                   className="w-100"
                                   placeholder="Nhập tên người thực hiện"
                                   maxLength={100}
-                                  disabled
                                 />
                               </Form.Item>
                             </Col>

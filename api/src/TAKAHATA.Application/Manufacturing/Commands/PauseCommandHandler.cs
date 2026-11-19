@@ -109,24 +109,6 @@ namespace TAKAHATA.Application.Manufacturing.Commands
                     return Errors.Part.NotFound;
                 }
 
-                var processedQuantity =
-                    await _partProcessRepository.GetProcessedQuantityByReferenceId(
-                        partProcess.ReferenceId ?? partProcess.Id);
-
-                if (processedQuantity + request.ProcessedQuantity > part.Quantity)
-                {
-                    _logger.LogWarning(
-                        """
-                        Số lượng gia công không hợp lệ.
-                        ProcessedQuantity={ProcessedQuantity},
-                        PartQuantity={PartQuantity}
-                        """,
-                        processedQuantity + request.ProcessedQuantity,
-                        part.Quantity);
-
-                    return Errors.Part.IncorrectQuantity;
-                }
-
                 partProcess.Status = ProcessStatus.Paused;
 
                 _logger.LogInformation(
@@ -144,12 +126,6 @@ namespace TAKAHATA.Application.Manufacturing.Commands
 
                 partProcess.PendingEndTime = DateTime.Now;
                 partProcess.EndTime = null;
-
-                // Nếu số lượng > kế hoạch tự động set bằng.
-                partProcess.ProcessedQuantity += request.ProcessedQuantity;
-
-                if (partProcess.ProcessedQuantity > part.Quantity)
-                    partProcess.ProcessedQuantity = part.Quantity;
 
                 partProcess.PerformedBy = request.PerformedBy;
 
