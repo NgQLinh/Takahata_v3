@@ -3,6 +3,7 @@ import { config } from "@/app/config/config";
 import { ApiProblemDetails } from "@/app/types/common/ApiProblemDetails ";
 import { ApiError } from "@/app/types/common/ApiError";
 import { v4 as uuidv4 } from "uuid";
+import { clearLoggedInUsername } from "@/app/utilities/AuthUser";
 
 export const apiClient = axios.create({
   baseURL: config.apiUrl,
@@ -33,7 +34,7 @@ const processQueue = (error: unknown, token: string | null = null) => {
 const logout = () => {
   localStorage.removeItem("access_token");
   localStorage.removeItem("refresh_token");
-  localStorage.removeItem("user_name");
+  clearLoggedInUsername();
 
   window.location.href = "/login";
 };

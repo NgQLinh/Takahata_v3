@@ -566,15 +566,6 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
             var reportStart = from.Date;
             var reportEnd = to.Date.AddDays(1);
 
-            var partProcesses = await _dbContext.PartProcesses
-                .IgnoreQueryFilters()
-                .Where(p =>
-                    machineIds.Contains(p.MachineId) &&
-                    p.StartTime != null &&
-                    p.StartTime < reportEnd &&
-                    (p.EndTime == null || p.EndTime > reportStart))
-                .ToListAsync();
-
             var maintenanceProcesses = await _dbContext.MachineMaintenanceProcesses
                 .Where(p =>
                     machineIds.Contains(p.MachineId) &&
@@ -600,23 +591,16 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                     date <= DateOnly.FromDateTime(to.Date);
                     date = date.AddDays(1))
                 {
+                    if (!dailyTimeSummaries.TryGetValue((machine.Id, date), out var dailySummary))
+                        continue;
+
                     var dayStart = date.ToDateTime(TimeOnly.MinValue);
                     var dayEnd = dayStart.AddDays(1);
-                    var workingTime = SumOverlapHours(
-                        partProcesses.Where(p => p.MachineId == machine.Id),
-                        dayStart,
-                        dayEnd,
-                        now,
-                        limitOpenProcessesToPlantDate: true);
                     var maintenanceTime = SumOverlapHours(
                         maintenanceProcesses.Where(p => p.MachineId == machine.Id),
                         dayStart,
                         dayEnd,
                         now);
-                    dailyTimeSummaries.TryGetValue((machine.Id, date), out var dailySummary);
-                    if (dailySummary is not null && dailySummary.WorkingTime > 0)
-                        workingTime = dailySummary.WorkingTime;
-
                     result.Add(new MachineKPIResponse
                     {
                         ReportDate = date,
@@ -626,11 +610,11 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                         Type = machine.Type,
                         MachineStatus = machine.MachineStatus,
                         MaintenanceTime = maintenanceTime,
-                        WorkingTime = workingTime,
-                        WaitingTime = dailySummary?.WaitingTime,
-                        SetupTime = dailySummary?.SetupTime,
-                        UtilizationRate = workingTime / 24d * 100,
-                        LostTime = Math.Max(24d - workingTime, 0),
+                        WorkingTime = dailySummary.WorkingTime,
+                        WaitingTime = dailySummary.WaitingTime,
+                        SetupTime = dailySummary.SetupTime,
+                        UtilizationRate = dailySummary.WorkingTime / 24d * 100,
+                        LostTime = Math.Max(24d - dailySummary.WorkingTime, 0),
                     });
                 }
             }

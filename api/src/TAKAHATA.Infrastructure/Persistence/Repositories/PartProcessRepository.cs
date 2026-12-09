@@ -787,11 +787,14 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
             var reportStart = from.Date;
             var reportEnd = to.Date.AddDays(1);
             query = query
-                .Where(p => p.Status != ProcessStatus.Planned)
                 .Where(p =>
                     (p.StartTime != null &&
                      p.StartTime < reportEnd &&
                      (p.EndTime == null || p.EndTime > reportStart)) ||
+                    _dbContext.PartProcessDailyTimeSummaries.Any(summary =>
+                        summary.PartProcessId == p.Id &&
+                        summary.ReportDate >= DateOnly.FromDateTime(reportStart) &&
+                        summary.ReportDate <= DateOnly.FromDateTime(to.Date)) ||
                     (p.ReferenceId != null &&
                      p.PlantDate >= DateOnly.FromDateTime(reportStart) &&
                      p.PlantDate <= DateOnly.FromDateTime(to.Date)) ||
@@ -1209,11 +1212,33 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                                             : null
                                     : null;
 
-                    if (!startTime.HasValue &&
-                        !endTime.HasValue &&
-                        workingTime.GetValueOrDefault() <= 0 &&
-                        waitingTime.GetValueOrDefault() <= 0 &&
-                        setupTime.GetValueOrDefault() <= 0)
+                    var hasProcessSummaryTime =
+                        processSummary != null &&
+                        (processSummary.WorkingTime > 0 ||
+                         processSummary.WaitingTime > 0 ||
+                         processSummary.SetupTime > 0);
+                    var hasProcessTime =
+                        useProcessTimes &&
+                        ((process.WorkingTime ?? 0) > 0 ||
+                         (process.WaitingTime ?? 0) > 0 ||
+                         (process.SetupTime ?? 0) > 0 ||
+                         (process.ProgrammingTime ?? 0) > 0);
+                    var hasStartTimeOnDate =
+                        process.StartTime.HasValue &&
+                        DateOnly.FromDateTime(process.StartTime.Value) == date;
+                    var hasEndTimeOnDate =
+                        process.EndTime.HasValue &&
+                        GetLastActiveDate(process.EndTime.Value) == date;
+                    var hasCutoverStartTimeOnDate =
+                        cutoverContinuationIds.Contains(process.PartProcessId) &&
+                        startTime.HasValue &&
+                        DateOnly.FromDateTime(startTime.Value) == date;
+
+                    if (!hasProcessSummaryTime &&
+                        !hasProcessTime &&
+                        !hasStartTimeOnDate &&
+                        !hasEndTimeOnDate &&
+                        !hasCutoverStartTimeOnDate)
                     {
                         continue;
                     }

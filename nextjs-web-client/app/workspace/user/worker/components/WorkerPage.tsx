@@ -52,6 +52,7 @@ import "./WorkerPage.css";
 import { ApiError } from "@/app/types/common/ApiError";
 import { getStatusTag } from "@/app/utilities/UtilityState";
 import { getDisplayProcessEndTime } from "@/app/utilities/ProcessTime";
+import { getLoggedInUsername } from "@/app/utilities/AuthUser";
 
 type ProcessingFormValues = {
   startTime: number;
@@ -68,6 +69,9 @@ type MaintenanceFormValues = {
 };
 
 export default function WorkerPage() {
+  const [loggedInUsername] = useState(() =>
+    typeof window !== "undefined" ? getLoggedInUsername() : "",
+  );
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
   const [total, setTotal] = useState(100);
@@ -275,17 +279,10 @@ export default function WorkerPage() {
   ]);
 
   useEffect(() => {
-    const loggedInUserName =
-      typeof window !== "undefined"
-        ? localStorage.getItem("user_name")?.trim()
-        : undefined;
-
-    if (loggedInUserName) {
-      processingForm.setFieldsValue({
-        performedBy: loggedInUserName,
-      });
-    }
-  }, [processingForm, selectedProcess?.id]);
+    processingForm.setFieldsValue({
+      performedBy: loggedInUsername,
+    });
+  }, [processingForm, selectedProcess?.id, loggedInUsername]);
 
   // Ma trận trạng thái:
   // Planned -> được bắt đầu.
@@ -459,13 +456,7 @@ export default function WorkerPage() {
       await startAsync(request);
       await fetchManufacturingProcess();
       processingForm.resetFields();
-      const loggedInUserName =
-        typeof window !== "undefined"
-          ? localStorage.getItem("user_name")?.trim()
-          : undefined;
-      if (loggedInUserName) {
-        processingForm.setFieldsValue({ performedBy: loggedInUserName });
-      }
+      processingForm.setFieldsValue({ performedBy: loggedInUsername });
     } catch (error) {
       if (error instanceof ApiError) {
         toast.error(error.getDisplayMessage());
@@ -488,14 +479,13 @@ export default function WorkerPage() {
       return;
     }
 
-    let values: ProcessingFormValues;
-
     try {
-      values = await processingForm.validateFields();
+      await processingForm.validateFields(["performedBy"]);
     } catch {
       // Form không hợp lệ: Ant Design tự hiển thị message tại field.
       return;
     }
+    const values = processingForm.getFieldsValue();
     setProcessingAction("pause");
 
     try {
@@ -503,7 +493,7 @@ export default function WorkerPage() {
         machineId: selectedMachine.id,
         processId: selectedProcess.id,
         partId: selectedProcess.partId,
-        processedQuantity: values.processedQuantity,
+        processedQuantity: 0,
         performedBy: values.performedBy,
         workerNote: values.workerNote,
         programmingTime: values.programmingTime,
@@ -573,13 +563,7 @@ export default function WorkerPage() {
       await completeAsync(request);
       await fetchManufacturingProcess();
       processingForm.resetFields();
-      const loggedInUserName =
-        typeof window !== "undefined"
-          ? localStorage.getItem("user_name")?.trim()
-          : undefined;
-      if (loggedInUserName) {
-        processingForm.setFieldsValue({ performedBy: loggedInUserName });
-      }
+      processingForm.setFieldsValue({ performedBy: loggedInUsername });
     } catch (error) {
       if (error instanceof ApiError) {
         toast.error(error.getDisplayMessage());
@@ -1236,6 +1220,7 @@ export default function WorkerPage() {
                             processedQuantity: 0,
                             programmingTime: 0,
                             note: "",
+                            performedBy: loggedInUsername,
                           }}
                         >
                           <Row gutter={[12, 0]}>

@@ -49,25 +49,23 @@ namespace TAKAHATA.Application.Report.Queries
                         (machineKpi.Code, machineKpi.ReportDate),
                         out var planTimes))
                 {
+                    machineKpi.WorkingTime = 0;
+                    machineKpi.WaitingTime = 0;
+                    machineKpi.SetupTime = 0;
+                    machineKpi.UtilizationRate = 0;
+                    machineKpi.LostTime = 24;
                     continue;
                 }
-
-                var planTotalTime =
-                    planTimes.WorkingTime +
-                    planTimes.WaitingTime +
-                    planTimes.SetupTime;
-                var machineTotalTime =
-                    (machineKpi.WorkingTime ?? 0) +
-                    (machineKpi.WaitingTime ?? 0) +
-                    (machineKpi.SetupTime ?? 0);
-                if (planTotalTime <= 0 || machineTotalTime > 0)
-                    continue;
 
                 machineKpi.WorkingTime = planTimes.WorkingTime;
                 machineKpi.WaitingTime = planTimes.WaitingTime;
                 machineKpi.SetupTime = planTimes.SetupTime;
-                machineKpi.UtilizationRate = planTotalTime / 24d * 100;
-                machineKpi.LostTime = Math.Max(24d - planTotalTime, 0);
+                var totalTime =
+                    planTimes.WorkingTime +
+                    planTimes.WaitingTime +
+                    planTimes.SetupTime;
+                machineKpi.UtilizationRate = totalTime / 24d * 100;
+                machineKpi.LostTime = Math.Max(24d - totalTime, 0);
             }
 
             var response = new MachineReportResponse
