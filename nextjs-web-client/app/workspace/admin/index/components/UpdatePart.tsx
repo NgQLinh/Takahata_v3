@@ -738,7 +738,8 @@ export default function UpdatePart({ id, open, readOnly = false, onClose }: Prop
             align: "center" as const,
             fixed: "right" as const,
             render: (_: unknown, record: PlanRow) =>
-              record.isOverdue ? (
+              record.isOverdue &&
+              record.status !== ProcessStatus.Completed ? (
                 record.referenceId ? (
                   <span className="fw-semibold text-danger">
                     ({record.referenceId}) Được gia hạn

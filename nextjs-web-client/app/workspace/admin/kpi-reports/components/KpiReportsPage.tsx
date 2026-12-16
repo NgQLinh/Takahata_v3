@@ -286,62 +286,27 @@ export function KpiReportsPage() {
   }, [loadedMachineDateRange, machinesKPI]);
 
   const chartData = useMemo(() => {
-    const planTotalsByMachine = new Map<
-      string,
-      { machineName: string; totalTime: number; reportDates: Set<string> }
-    >();
-
-    for (const process of partProcessKPIs) {
-      const machineKey = process.machineCode || process.machineName;
-      if (!machineKey || !process.reportDate) continue;
-
-      const current = planTotalsByMachine.get(machineKey) ?? {
-        machineName: process.machineName || machineKey,
-        totalTime: 0,
-        reportDates: new Set<string>(),
-      };
-      current.totalTime += process.totalTime ?? 0;
-      current.reportDates.add(process.reportDate);
-      planTotalsByMachine.set(machineKey, current);
-    }
-
-    const machinesByCode = new Map(
-      machinePeriodKPIs.map((machine) => [
-        machine.code || machine.name,
-        machine,
-      ]),
+    const machineColors = getMachineChartColors(
+      machinePeriodKPIs.map((machine) => machine.code || machine.name),
     );
-    const machineCodes = new Set([
-      ...machinesByCode.keys(),
-      ...planTotalsByMachine.keys(),
-    ]);
-    const machineColors = getMachineChartColors([...machineCodes]);
 
-    return Array.from(machineCodes)
-      .map((machineCode) => {
-        const machine = machinesByCode.get(machineCode);
-        const planTotals = planTotalsByMachine.get(machineCode);
-        const reportDayCount = planTotals?.reportDates.size ?? 0;
-        const totalTime = planTotals?.totalTime ?? 0;
-
-        return {
-          name:
-            machineCode || machine?.name || planTotals?.machineName || "Máy",
-          machineName: machine?.name || planTotals?.machineName || "",
-          totalTime,
-          utilization: Number(
-            (reportDayCount > 0
-              ? (totalTime /
-                  (reportDayCount * WORKING_HOURS_PER_DAY)) *
-                100
-              : 0
-            ).toFixed(1),
-          ),
-          color: machineColors[machineCode],
-        };
-      })
+    return machinePeriodKPIs
+      .map((machine) => ({
+        name: machine.code || machine.name || "Máy",
+        machineName: machine.name,
+        totalTime: machine.totalTime,
+        utilization: Number(
+          (machine.activeDayCount > 0
+            ? (machine.totalTime /
+                (machine.activeDayCount * WORKING_HOURS_PER_DAY)) *
+              100
+            : 0
+          ).toFixed(1),
+        ),
+        color: machineColors[machine.code || machine.name],
+      }))
       .sort((left, right) => left.name.localeCompare(right.name));
-  }, [machinePeriodKPIs, partProcessKPIs]);
+  }, [machinePeriodKPIs]);
 
   const fetchMachinesReport = useCallback(
     async (range: DateRange = machineDateRange) => {

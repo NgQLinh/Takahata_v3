@@ -45,25 +45,24 @@ namespace TAKAHATA.Application.Report.Queries
 
             foreach (var machineKpi in machineKpis)
             {
-                if (!planTimesByMachineAndDate.TryGetValue(
+                var machineTotalTime =
+                    (machineKpi.WorkingTime ?? 0) +
+                    (machineKpi.WaitingTime ?? 0) +
+                    (machineKpi.SetupTime ?? 0);
+                if (machineTotalTime <= 0 &&
+                    planTimesByMachineAndDate.TryGetValue(
                         (machineKpi.Code, machineKpi.ReportDate),
                         out var planTimes))
                 {
-                    machineKpi.WorkingTime = 0;
-                    machineKpi.WaitingTime = 0;
-                    machineKpi.SetupTime = 0;
-                    machineKpi.UtilizationRate = 0;
-                    machineKpi.LostTime = 24;
-                    continue;
+                    machineKpi.WorkingTime = planTimes.WorkingTime;
+                    machineKpi.WaitingTime = planTimes.WaitingTime;
+                    machineKpi.SetupTime = planTimes.SetupTime;
                 }
 
-                machineKpi.WorkingTime = planTimes.WorkingTime;
-                machineKpi.WaitingTime = planTimes.WaitingTime;
-                machineKpi.SetupTime = planTimes.SetupTime;
                 var totalTime =
-                    planTimes.WorkingTime +
-                    planTimes.WaitingTime +
-                    planTimes.SetupTime;
+                    (machineKpi.WorkingTime ?? 0) +
+                    (machineKpi.WaitingTime ?? 0) +
+                    (machineKpi.SetupTime ?? 0);
                 machineKpi.UtilizationRate = totalTime / 24d * 100;
                 machineKpi.LostTime = Math.Max(24d - totalTime, 0);
             }

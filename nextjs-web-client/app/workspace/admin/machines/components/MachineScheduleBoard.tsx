@@ -445,7 +445,8 @@ export function MachineScheduleBoard({ active }: Props) {
                           </div>
                         </div>
 
-                        {process.isOverdue && (
+                        {process.isOverdue &&
+                          process.status !== ProcessStatus.Completed && (
                           <div className="inline-flex items-center gap-2 rounded-full border border-orange-300 bg-orange-50 px-3 py-1.5 text-sm font-semibold text-orange-700 shadow-sm">
                             {process.referenceId ? (
                               <span>Được gia hạn({process.referenceId})</span>
