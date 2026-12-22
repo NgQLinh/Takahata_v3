@@ -391,6 +391,37 @@ export default function UpdatePart({ id, open, readOnly = false, onClose }: Prop
       return false;
     }
 
+    const invalidTimeRangeRow = dataSource.findIndex(
+      (row) =>
+        row.startTime != null &&
+        row.endTime != null &&
+        row.endTime.isBefore(row.startTime),
+    );
+
+    if (invalidTimeRangeRow !== -1) {
+      toast.warning(
+        `Thời gian kết thúc phải lớn hơn hoặc bằng thời gian bắt đầu tại dòng ${invalidTimeRangeRow + 1}.`,
+      );
+      return false;
+    }
+
+    const inconsistentProcessTimeRow = dataSource.findIndex(
+      (row) =>
+        row.startTime != null &&
+        row.endTime != null &&
+        row.startTime.isSame(row.endTime, "second") &&
+        [row.workingTime, row.setupTime, row.waitingTime].some(
+          (time) => (time ?? 0) > 0,
+        ),
+    );
+
+    if (inconsistentProcessTimeRow !== -1) {
+      toast.warning(
+        `Giờ bắt đầu và kết thúc giống nhau nhưng vẫn có thời gian chạy/gá đặt/chờ tại dòng ${inconsistentProcessTimeRow + 1}. Vui lòng kiểm tra dữ liệu.`,
+      );
+      return false;
+    }
+
     return true;
   };
 
@@ -563,9 +594,9 @@ export default function UpdatePart({ id, open, readOnly = false, onClose }: Prop
           placeholder="Nhập thời gian."
           value={value}
           showTime={{
-            format: "HH:mm",
+            format: "HH:mm:ss",
           }}
-          format="DD/MM/YYYY HH:mm"
+          format="DD/MM/YYYY HH:mm:ss"
           disabled={isBusy}
           style={{ width: "100%" }}
           onChange={(date) => handleChange(record.key, "startTime", date)}
@@ -583,9 +614,9 @@ export default function UpdatePart({ id, open, readOnly = false, onClose }: Prop
           placeholder="Nhập thời gian."
           value={value}
           showTime={{
-            format: "HH:mm",
+            format: "HH:mm:ss",
           }}
-          format="DD/MM/YYYY HH:mm"
+          format="DD/MM/YYYY HH:mm:ss"
           disabled={isBusy}
           style={{ width: "100%" }}
           onChange={(date) => handleChange(record.key, "endTime", date)}

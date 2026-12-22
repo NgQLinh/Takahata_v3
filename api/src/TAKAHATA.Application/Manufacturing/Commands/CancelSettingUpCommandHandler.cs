@@ -51,10 +51,11 @@ namespace TAKAHATA.Application.Manufacturing.Commands
                 if (partProcess == null)
                     return Errors.Part.NotFoundProcess;
 
-                partProcess.IsSettingUp = false;
-                await _partProcessRepository.UpdateAsync(partProcess);
+                await _partProcessRepository.CancelSettingUpAsync(
+                    partProcess,
+                    cancellationToken);
 
-                _logger.LogInformation($"Bắt đầu gá đặt thành công");
+                _logger.LogInformation("Hủy gá đặt thành công");
 
                 return new ManufacturingProcessResponse
                 {

@@ -207,6 +207,22 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                     machine = await _dbContext.Machines.FirstOrDefaultAsync(
                         candidate => candidate.StatusBitAddress == statusBitAddress);
 
+                    if (machine == null && !isFinalPacket)
+                    {
+                        _logger.LogWarning(
+                            "Nhận gói PLC thường từ StatusBitAddress chưa đăng ký. " +
+                            "StatusBitAddress={StatusBitAddress}, Status={Status}, " +
+                            "PartId={PartId}, ProcessId={ProcessId}, WorkingTime={WorkingTime}, " +
+                            "WaitingTime={WaitingTime}, SetupTime={SetupTime}",
+                            statusBitAddress,
+                            status,
+                            partId,
+                            processId,
+                            workingTime,
+                            waitingTime,
+                            setupTime);
+                    }
+
                     if (machine != null)
                     {
                         if (!isFinalPacket &&
@@ -215,33 +231,56 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                             var activeProcessId = processId != 0
                                 ? processId
                                 : machine.PartProcessId;
-                            var activeProcessPlantDate = await _dbContext.PartProcesses
+                            var activeProcess = await _dbContext.PartProcesses
                                 .Where(process => process.Id == activeProcessId)
-                                .Select(process => process.PlantDate)
+                                .Select(process => new
+                                {
+                                    process.PlantDate,
+                                    process.ReferenceId,
+                                    process.Status,
+                                    process.EndTime,
+                                    process.PendingEndTime
+                                })
                                 .FirstOrDefaultAsync();
+                            var activeProcessPlantDate = activeProcess?.PlantDate;
                             var cutoverReportDate = activeProcessPlantDate?.AddDays(-1) ??
                                 VietnamTime.Today.AddDays(-1);
-                            var cutoverSummary = await _dbContext.MachineDailyTimeSummaries
-                                .FirstOrDefaultAsync(summary =>
-                                    summary.MachineId == machine.Id &&
-                                    summary.ReportDate == cutoverReportDate &&
-                                    (summary.PendingFinalPackets > 0 ||
-                                     summary.ProcessTimesReset) &&
-                                    summary.WasRunningAtCutover == false);
+                            MachineDailyTimeSummary? cutoverSummary = null;
+                            if (activeProcess?.ReferenceId.HasValue == true &&
+                                activeProcessPlantDate.HasValue &&
+                                activeProcess.Status == ProcessStatus.InProgress &&
+                                activeProcess.EndTime == null &&
+                                activeProcess.PendingEndTime == null)
+                            {
+                                var rootProcessId = activeProcess.ReferenceId.Value;
+                                var cutoverSourceExists = await _dbContext.PartProcesses
+                                    .AnyAsync(source =>
+                                        source.MachineId == machine.Id &&
+                                        source.PlantDate == cutoverReportDate &&
+                                        (source.Id == rootProcessId ||
+                                         source.ReferenceId == rootProcessId) &&
+                                        source.EndTime == activeProcessPlantDate.Value
+                                            .ToDateTime(TimeOnly.MinValue));
+
+                                if (cutoverSourceExists)
+                                {
+                                    cutoverSummary = await _dbContext.MachineDailyTimeSummaries
+                                        .FirstOrDefaultAsync(summary =>
+                                            summary.MachineId == machine.Id &&
+                                            summary.ReportDate == cutoverReportDate &&
+                                            (summary.PendingFinalPackets > 0 ||
+                                             summary.ProcessTimesReset) &&
+                                            summary.WasRunningAtCutover == false);
+                                }
+                            }
                             if (cutoverSummary != null &&
-                                (!cutoverSummary.FirstRunningAt.HasValue ||
-                                 activeProcessPlantDate.HasValue &&
-                                 DateOnly.FromDateTime(cutoverSummary.FirstRunningAt.Value) !=
-                                 activeProcessPlantDate.Value))
+                                !cutoverSummary.FirstRunningAt.HasValue &&
+                                activeProcessPlantDate.HasValue)
                             {
                                 var runningAt = VietnamTime.Now;
-                                var runningDate =
-                                    activeProcessPlantDate.HasValue &&
-                                    activeProcessPlantDate.Value > VietnamTime.Today
-                                        ? activeProcessPlantDate.Value
-                                        : DateOnly.FromDateTime(runningAt);
-                                cutoverSummary.FirstRunningAt = runningDate.ToDateTime(
-                                    TimeOnly.FromDateTime(runningAt));
+                                cutoverSummary.FirstRunningAt =
+                                    activeProcessPlantDate.Value
+                                        .ToDateTime(TimeOnly.FromDateTime(runningAt));
                             }
                         }
 
@@ -437,7 +476,36 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                     return;
                 }
 
-                if (machine != null)
+                PartProcess? process = null;
+                if (effectiveProcessId != 0)
+                {
+                    var processQuery = _dbContext.PartProcesses
+                        .Where(partProcess =>
+                            partProcess.Id == effectiveProcessId &&
+                            partProcess.Part != null &&
+                            !partProcess.Part.IsClosed);
+                    if (machine != null)
+                        processQuery = processQuery.Where(partProcess =>
+                            partProcess.MachineId == machine.Id);
+
+                    process = await processQuery
+                        .Include(partProcess => partProcess.Part)
+                        .FirstOrDefaultAsync();
+                }
+
+                var processHasEnded = false;
+                if (!isFinalPacket && process != null && process.EndTime.HasValue)
+                {
+                    processHasEnded = true;
+                    _logger.LogWarning(
+                        "Bỏ qua ghi thời gian PLC vào công đoạn đã kết thúc. " +
+                        "MachineId={MachineId}, ProcessId={ProcessId}, EndTime={EndTime}",
+                        machine?.Id,
+                        process.Id,
+                        process.EndTime);
+                }
+
+                if (machine != null && !processHasEnded)
                 {
                     dailySummary ??= await _dbContext.MachineDailyTimeSummaries
                         .FirstOrDefaultAsync(summary =>
@@ -468,20 +536,20 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                         dailySummary.PendingFinalPackets = 0;
                 }
 
-                if (machine != null && effectiveProcessId != 0)
+                if (machine != null && process != null && !processHasEnded)
                 {
                     var processDailySummary = await _dbContext.PartProcessDailyTimeSummaries
                         .FirstOrDefaultAsync(summary =>
-                            summary.MachineId == machine.Id &&
-                            summary.PartProcessId == effectiveProcessId &&
+                            summary.MachineId == process.MachineId &&
+                            summary.PartProcessId == process.Id &&
                             summary.ReportDate == reportDate);
 
                     if (processDailySummary == null)
                     {
                         processDailySummary = new PartProcessDailyTimeSummary
                         {
-                            MachineId = machine.Id,
-                            PartProcessId = effectiveProcessId,
+                            MachineId = process.MachineId,
+                            PartProcessId = process.Id,
                             ReportDate = reportDate
                         };
                         _dbContext.PartProcessDailyTimeSummaries.Add(processDailySummary);
@@ -498,18 +566,7 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                         2);
                 }
 
-                PartProcess? process = null;
-                if (effectiveProcessId != 0)
-                {
-                    process = await _dbContext.PartProcesses
-                        .Include(partProcess => partProcess.Part)
-                        .FirstOrDefaultAsync(partProcess =>
-                            partProcess.Id == effectiveProcessId &&
-                            partProcess.Part != null &&
-                            !partProcess.Part.IsClosed);
-                }
-
-                if (process != null)
+                if (process != null && !processHasEnded)
                 {
                     process.WorkingTime = Math.Round(
                         (process.WorkingTime ?? 0d) + workingTime,
@@ -564,7 +621,7 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                                 CreateBy = process.CreateBy,
                                 MachineId = process.MachineId,
                                 PlantDate = currentDate,
-                                StartTime = null,
+                                StartTime = cutoverAt,
                                 EndTime = null,
                                 EstimatedTime = process.EstimatedTime,
                                 PerformedBy = null,
@@ -588,6 +645,8 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                             await _dbContext.SaveChangesAsync();
                         }
 
+                        continuation.StartTime ??= cutoverAt;
+
                         var duplicatePlans = await _dbContext.PartProcesses
                             .Where(candidate =>
                                 candidate.Id != continuation.Id &&
@@ -595,7 +654,8 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                                 candidate.MachineId == machine!.Id &&
                                 candidate.Part != null &&
                                 candidate.Part.Code == process.Part!.Code &&
-                                candidate.Part.IndexId == process.Part.IndexId)
+                                candidate.Part.IndexId == process.Part.IndexId &&
+                                candidate.Sequence == process.Sequence)
                             .ToListAsync();
 
                         foreach (var duplicate in duplicatePlans)
@@ -684,27 +744,46 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                     }
                 }
 
-                _logger.LogInformation(
-                    "Cập nhật dữ liệu PLC thành công. " +
-                    "StatusBitAddress={StatusBitAddress}, Status={Status}, " +
-                    "PartId={PartId}, ProcessId={ProcessId}, WorkingTime={WorkingTime}, " +
-                    "WaitingTime={WaitingTime}, SetupTime={SetupTime}, ReportDate={ReportDate}, " +
-                    "EffectiveProcessId={EffectiveProcessId}, StoredWorkingTime={StoredWorkingTime}, " +
-                    "StoredWaitingTime={StoredWaitingTime}, StoredSetupTime={StoredSetupTime}, " +
-                    "IsFinalPacket={IsFinalPacket}",
-                    statusBitAddress,
-                    status,
-                    partId,
-                    processId,
-                    workingTime,
-                    waitingTime,
-                    setupTime,
-                    reportDate,
-                    effectiveProcessId,
-                    process?.WorkingTime,
-                    process?.WaitingTime,
-                    process?.SetupTime,
-                    isFinalPacket);
+                if (!processHasEnded &&
+                    (machine == null || effectiveProcessId == 0 || process == null))
+                {
+                    _logger.LogWarning(
+                        "Gói PLC đã được nhận nhưng không gán được dữ liệu thời gian cho công đoạn. " +
+                        "StatusBitAddress={StatusBitAddress}, Status={Status}, " +
+                        "PartId={PartId}, ProcessId={ProcessId}, ReportDate={ReportDate}, " +
+                        "MachineFound={MachineFound}, EffectiveProcessId={EffectiveProcessId}",
+                        statusBitAddress,
+                        status,
+                        partId,
+                        processId,
+                        reportDate,
+                        machine != null,
+                        effectiveProcessId);
+                }
+                else if (!processHasEnded && process != null)
+                {
+                    _logger.LogInformation(
+                        "Cập nhật dữ liệu PLC thành công. " +
+                        "StatusBitAddress={StatusBitAddress}, Status={Status}, " +
+                        "PartId={PartId}, ProcessId={ProcessId}, WorkingTime={WorkingTime}, " +
+                        "WaitingTime={WaitingTime}, SetupTime={SetupTime}, ReportDate={ReportDate}, " +
+                        "EffectiveProcessId={EffectiveProcessId}, StoredWorkingTime={StoredWorkingTime}, " +
+                        "StoredWaitingTime={StoredWaitingTime}, StoredSetupTime={StoredSetupTime}, " +
+                        "IsFinalPacket={IsFinalPacket}",
+                        statusBitAddress,
+                        status,
+                        partId,
+                        processId,
+                        workingTime,
+                        waitingTime,
+                        setupTime,
+                        reportDate,
+                        effectiveProcessId,
+                        process.WorkingTime,
+                        process.WaitingTime,
+                        process.SetupTime,
+                        isFinalPacket);
+                }
             }
             catch (Exception ex)
             {
@@ -931,6 +1010,22 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                 .FirstOrDefaultAsync();
             if (activeProcessId != 0)
                 return activeProcessId;
+
+            var currentMachineProcess = await _dbContext.PartProcesses
+                .Where(process =>
+                    process.Id == currentMachineProcessId &&
+                    process.MachineId == machineId &&
+                    process.PlantDate <= currentDate &&
+                    process.EndTime == null &&
+                    (process.Status == ProcessStatus.InProgress ||
+                     process.IsSettingUp) &&
+                    (partId == 0 || process.PartId == partId) &&
+                    process.Part != null &&
+                    !process.Part.IsClosed)
+                .Select(process => process.Id)
+                .FirstOrDefaultAsync();
+            if (currentMachineProcess != 0)
+                return currentMachineProcess;
 
             return 0;
         }

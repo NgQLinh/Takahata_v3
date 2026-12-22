@@ -162,7 +162,6 @@ type SummaryCard = {
 
 type MachinePeriodKPI = MachineKPI & {
   totalTime: number;
-  activeDayCount: number;
 };
 
 const formatHours = (value?: number | null, fractionDigits = 2) =>
@@ -174,6 +173,9 @@ const getMachineTotalTime = (
   (machine.workingTime ?? 0) +
   (machine.setupTime ?? 0) +
   (machine.waitingTime ?? 0);
+
+const clampPercentage = (value: number) =>
+  Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0;
 
 import type { RangePickerProps } from "antd/es/date-picker";
 import { PartTypeLabels } from "@/app/types/part/PartTypeLabels";
@@ -252,7 +254,6 @@ export function KpiReportsPage() {
         groupedMachines.set(key, {
           ...machine,
           totalTime: dailyTotalTime,
-          activeDayCount: dailyTotalTime > 0 ? 1 : 0,
         });
         continue;
       }
@@ -260,7 +261,6 @@ export function KpiReportsPage() {
       current.workingTime =
         (current.workingTime ?? 0) + (machine.workingTime ?? 0);
       current.totalTime += dailyTotalTime;
-      current.activeDayCount += dailyTotalTime > 0 ? 1 : 0;
       current.maintenanceTime =
         (current.maintenanceTime ?? 0) + (machine.maintenanceTime ?? 0);
       current.waitingTime =
@@ -295,14 +295,7 @@ export function KpiReportsPage() {
         name: machine.code || machine.name || "Máy",
         machineName: machine.name,
         totalTime: machine.totalTime,
-        utilization: Number(
-          (machine.activeDayCount > 0
-            ? (machine.totalTime /
-                (machine.activeDayCount * WORKING_HOURS_PER_DAY)) *
-              100
-            : 0
-          ).toFixed(1),
-        ),
+        utilization: Number(clampPercentage(machine.utilizationRate).toFixed(1)),
         color: machineColors[machine.code || machine.name],
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
@@ -886,7 +879,7 @@ export function KpiReportsPage() {
                           const numericValue = Number(rawValue ?? 0);
 
                           return [
-                            `${Number.isFinite(numericValue) ? numericValue.toFixed(1) : "0.0"}%`,
+                            `${clampPercentage(numericValue).toFixed(1)}%`,
                             "Hiệu suất",
                           ];
                         }}

@@ -38,5 +38,8 @@ namespace TAKAHATA.Application.Common.Interface.Repositories
             int id,
             double? workingTime,
             CancellationToken cancellationToken = default);
+        Task<PartProcess?> CancelSettingUpAsync(
+            PartProcess process,
+            CancellationToken cancellationToken = default);
     }
 }

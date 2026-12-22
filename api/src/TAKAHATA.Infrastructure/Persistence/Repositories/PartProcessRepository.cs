@@ -50,6 +50,31 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
             return affectedRows > 0;
         }
 
+        public async Task<PartProcess?> CancelSettingUpAsync(
+            PartProcess process,
+            CancellationToken cancellationToken = default)
+        {
+            if (process.Status == ProcessStatus.Planned)
+            {
+                process.StartTime = null;
+                process.EndTime = null;
+                process.PendingEndTime = null;
+                process.WorkingTime = null;
+                process.WaitingTime = null;
+                process.SetupTime = null;
+                process.ProgrammingTime = null;
+                process.AssemblyTime = null;
+                process.ProcessedQuantity = 0;
+
+                await _dbContext.PartProcessDailyTimeSummaries
+                    .Where(summary => summary.PartProcessId == process.Id)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
+
+            process.IsSettingUp = false;
+            return await UpdateAsync(process, cancellationToken);
+        }
+
         public Task HandleExtend()
         {
             return HandleExtend(VietnamTime.Today);
@@ -169,7 +194,8 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                                 candidate.MachineId == partProcess.MachineId &&
                                 candidate.Part != null &&
                                 candidate.Part.Code == part.Code &&
-                                candidate.Part.IndexId == part.IndexId)
+                                candidate.Part.IndexId == part.IndexId &&
+                                candidate.Sequence == partProcess.Sequence)
                             .ToListAsync())
                         {
                             if (IsSafeToRemoveUnstartedPlan(duplicate))
@@ -185,7 +211,8 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                             candidate.MachineId == partProcess.MachineId &&
                             candidate.Part != null &&
                             candidate.Part.Code == part.Code &&
-                            candidate.Part.IndexId == part.IndexId)
+                            candidate.Part.IndexId == part.IndexId &&
+                            candidate.Sequence == partProcess.Sequence)
                         .ToListAsync();
 
                     if (partProcess.Status == ProcessStatus.InProgress)
@@ -235,7 +262,7 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                                 CreateBy = partProcess.CreateBy,
                                 MachineId = partProcess.MachineId,
                                 PlantDate = today,
-                                StartTime = null,
+                                StartTime = today.ToDateTime(TimeOnly.MinValue),
                                 EndTime = null,
                                 EstimatedTime = partProcess.EstimatedTime,
                                 Note = partProcess.Note,
@@ -258,6 +285,7 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                             await SaveChangesHandlingConcurrentDeletesAsync();
                         }
 
+                        existingContinuation.StartTime ??= today.ToDateTime(TimeOnly.MinValue);
                         partProcess.EndTime ??= today.ToDateTime(TimeOnly.MinValue);
 
                         var duplicateTodayPlans = equivalentToday
@@ -298,6 +326,7 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                             machine.PartProcessId = existingContinuation.Id;
                         }
                     }
+
                     else if (partProcess.Status == ProcessStatus.Paused ||
                         partProcess.Status == ProcessStatus.PartiallyCompleted)
                     {
@@ -383,7 +412,8 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                                 candidate.MachineId == partProcess.MachineId &&
                                 candidate.Part != null &&
                                 candidate.Part.Code == part.Code &&
-                                candidate.Part.IndexId == part.IndexId)
+                                candidate.Part.IndexId == part.IndexId &&
+                                candidate.Sequence == partProcess.Sequence)
                             .ToListAsync();
 
                         foreach (var duplicate in duplicateTodayPlans)
@@ -439,11 +469,17 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                             continue;
                         }
 
-                        foreach (var duplicate in equivalentToday)
+                        if (equivalentToday.Count > 0)
                         {
-                            _dbContext.PartProcesses.Remove(duplicate);
+                            partProcess.IsOverdue = true;
+                            _logger.LogInformation(
+                                "Giữ nguyên kế hoạch hôm nay và kế hoạch quá hạn vì đã có kế hoạch cùng máy, part, index và sequence; " +
+                                "không xóa kế hoạch hôm nay trong lúc gia hạn. " +
+                                "PreviousProcessId={PreviousProcessId}, TodayProcessIds={TodayProcessIds}",
+                                partProcess.Id,
+                                string.Join(",", equivalentToday.Select(process => process.Id)));
+                            continue;
                         }
-
                         partProcess.PlantDate = today;
                     }
                 }
@@ -651,7 +687,15 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                     {
                         process.StartTime = GetCutoverContinuationStartTime(
                             selectedDate,
-                            cutoverSummary);
+                            cutoverSummary,
+                            process.EndTime);
+
+                        if (process.StartTime.HasValue &&
+                            process.EndTime.HasValue &&
+                            process.StartTime.Value > process.EndTime.Value)
+                        {
+                            process.StartTime = null;
+                        }
                     }
                 }
             }
@@ -1193,7 +1237,8 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                                 process.PlantDate == date
                                 ? GetCutoverContinuationStartTime(
                                     date,
-                                    cutoverSummary)
+                                    cutoverSummary,
+                                    process.EndTime)
                                 : null;
 
                     var endTime = isMidnightCutoverEndTime &&
@@ -1229,6 +1274,14 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                     var hasEndTimeOnDate =
                         process.EndTime.HasValue &&
                         GetLastActiveDate(process.EndTime.Value) == date;
+
+                    if (startTime.HasValue &&
+                        endTime.HasValue &&
+                        startTime.Value > endTime.Value)
+                    {
+                        startTime = null;
+                    }
+
                     var hasCutoverStartTimeOnDate =
                         cutoverContinuationIds.Contains(process.PartProcessId) &&
                         startTime.HasValue &&
@@ -1290,19 +1343,22 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
 
         private static DateTime? GetCutoverContinuationStartTime(
             DateOnly reportDate,
-            MachineDailyTimeSummary? machineSummary)
+            MachineDailyTimeSummary? machineSummary,
+            DateTime? endTime = null)
         {
-            if (machineSummary?.WasRunningAtCutover == true)
-                return reportDate.ToDateTime(TimeOnly.MinValue);
+            DateTime? candidate = null;
 
-            if (machineSummary?.WasRunningAtCutover == false &&
-                machineSummary.FirstRunningAt.HasValue &&
-                DateOnly.FromDateTime(machineSummary.FirstRunningAt.Value) == reportDate)
+            if (machineSummary?.WasRunningAtCutover is true or false)
+                candidate = reportDate.ToDateTime(TimeOnly.MinValue);
+
+            if (candidate.HasValue &&
+                endTime.HasValue &&
+                candidate.Value > endTime.Value)
             {
-                return machineSummary.FirstRunningAt;
+                return null;
             }
 
-            return null;
+            return candidate;
         }
 
         private static double? GetHigherTimeValue(double? processTime, double? dailySummaryTime)
@@ -1470,6 +1526,7 @@ namespace TAKAHATA.Infrastructure.Persistence.Repositories
                     !pp.Part.IsClosed &&
                     pp.Part.Code == partCode &&
                     pp.Part.IndexId == indexId &&
+                    pp.Sequence == partProcess.Sequence &&
                     pp.Status != ProcessStatus.Completed)
                 .ToListAsync();
 

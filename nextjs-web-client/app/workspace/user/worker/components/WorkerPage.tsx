@@ -641,24 +641,32 @@ export default function WorkerPage() {
       dataIndex: "setupTime",
       width: 120,
       align: "center",
+      render: (value: ManufacturingProcess["setupTime"]) =>
+        value == null ? "-" : value,
     },
     {
       title: "Chờ (giờ)",
       dataIndex: "waitingTime",
       width: 120,
       align: "center",
+      render: (value: ManufacturingProcess["waitingTime"]) =>
+        value == null ? "-" : value,
     },
     {
       title: "Lập trình (giờ)",
       dataIndex: "programmingTime",
       width: 120,
       align: "center",
+      render: (value: ManufacturingProcess["programmingTime"]) =>
+        value == null ? "-" : value,
     },
     {
       title: "Vận hành (giờ)",
       dataIndex: "workingTime",
       width: 120,
       align: "center",
+      render: (value: ManufacturingProcess["workingTime"]) =>
+        value == null ? "-" : value,
     },
     {
       title: "Số lượng",
