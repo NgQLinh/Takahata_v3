@@ -1,4 +1,4 @@
-﻿using ClosedXML.Excel;
+using ClosedXML.Excel;
 using Microsoft.AspNetCore.Hosting;
 using TAKAHATA.Application.Common.Interface.Services;
 using TAKAHATA.Contracts.Report;
@@ -336,6 +336,247 @@ namespace TAKAHATA.Application.Services
                     cell.Value = value.Value;
                 }
             }
+        }
+
+        public async Task<byte[]> ExportPartProcessComparison(
+            IWebHostEnvironment environment,
+            IReadOnlyCollection<PartProcessKPIResponse> items,
+            DateOnly from,
+            DateOnly to,
+            List<Machine> machines,
+            string? machineKeyword)
+        {
+            ArgumentNullException.ThrowIfNull(environment);
+            ArgumentNullException.ThrowIfNull(items);
+            ArgumentNullException.ThrowIfNull(machines);
+
+            if (from > to)
+            {
+                throw new ArgumentException(
+                    "Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.",
+                    nameof(from));
+            }
+
+            var templatePath = Path.Combine(
+                environment.ContentRootPath,
+                "templates",
+                "detail_template.xlsx");
+
+            using var templateStream = new MemoryStream();
+
+            using (var fileStream = new FileStream(
+                templatePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read))
+            {
+                fileStream.CopyTo(templateStream);
+            }
+
+            templateStream.Position = 0;
+
+            using var workbook = new XLWorkbook(templateStream);
+            var worksheet = workbook.Worksheets.FirstOrDefault(
+                sheet => string.Equals(
+                    sheet.Name.Trim(),
+                    "DETAIL",
+                    StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException(
+                    "Template không có worksheet DETAIL.");
+
+            var titleStyle = worksheet.Cell("A1").Style;
+            var periodStyle = worksheet.Cell("A4").Style;
+            var machineStyle = worksheet.Cell("G4").Style;
+            var departmentStyle = worksheet.Cell("K4").Style;
+            var headerStyles = new[]
+            {
+                worksheet.Cell("A6").Style,
+                worksheet.Cell("D6").Style,
+                worksheet.Cell("E6").Style,
+                worksheet.Cell("F6").Style,
+                worksheet.Cell("G6").Style,
+                worksheet.Cell("J6").Style,
+                worksheet.Cell("J6").Style,
+                worksheet.Cell("J6").Style,
+            };
+
+            foreach (var sheet in workbook.Worksheets
+                .Where(sheet => sheet != worksheet)
+                .ToList())
+            {
+                sheet.Delete();
+            }
+
+            worksheet.Range("A4:F4").Unmerge();
+            worksheet.Range("H4:J4").Unmerge();
+            worksheet.Range("A6:S7").Unmerge();
+            worksheet.Range("A1:S7").Clear(XLClearOptions.Contents);
+            worksheet.Name = "TIME COMPARISON";
+
+            worksheet.Range("A1:H1").Merge();
+            worksheet.Cell("A1").Value = "DAILY MACHINE OPERATION CHECK SHEET";
+            worksheet.Cell("A1").Style = titleStyle;
+            worksheet.Cell("A1").Style.Alignment.Horizontal =
+                XLAlignmentHorizontalValues.Center;
+
+            worksheet.Range("A4:D4").Merge();
+            worksheet.Range("E4:F4").Merge();
+            worksheet.Range("G4:H4").Merge();
+            worksheet.Cell("A4").Value =
+                $"PERIOD: {from:dd/MM/yyyy} - {to:dd/MM/yyyy}";
+            worksheet.Cell("A4").Style = periodStyle;
+            worksheet.Cell("A4").Style.Alignment.Horizontal =
+                XLAlignmentHorizontalValues.Left;
+            worksheet.Cell("E4").Value =
+                $"MACHINE: {(string.IsNullOrWhiteSpace(machineKeyword) ? "All machines" : machineKeyword.Trim())}";
+            worksheet.Cell("E4").Style = machineStyle;
+            worksheet.Cell("G4").Value = "DEPT         :  Tooling";
+            worksheet.Cell("G4").Style = departmentStyle;
+
+            var headers = new[]
+            {
+                "DATE",
+                "MACHINE",
+                "CLASSIFICATION",
+                "INDEX",
+                "PART",
+                "TOTAL TIME\n(h)",
+                "ESTIMATED TIME\n(h)",
+                "DIFFERENCE\n(h)",
+            };
+            const int firstDataRow = 8;
+
+            for (var column = 1; column <= headers.Length; column++)
+            {
+                var headerRange = worksheet.Range(
+                    6, column,
+                    7, column);
+                headerRange.Merge();
+
+                var headerCell = worksheet.Cell(6, column);
+                headerCell.Value = headers[column - 1];
+                headerCell.Style = headerStyles[column - 1];
+                headerCell.Style.Alignment.Horizontal =
+                    XLAlignmentHorizontalValues.Center;
+                headerCell.Style.Alignment.Vertical =
+                    XLAlignmentVerticalValues.Center;
+                headerCell.Style.Alignment.WrapText = true;
+                headerCell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+
+                if (column >= 6)
+                {
+                    headerRange.Style.Fill.BackgroundColor =
+                        XLColor.FromHtml("#FFF2CC");
+                }
+            }
+
+            var machineOrder = machines
+                .Select((machine, index) => (machine.Id, index))
+                .ToDictionary(item => item.Id, item => item.index);
+            var comparisonItems = items
+                .Select(item => new
+                {
+                    Item = item,
+                    ReportDate = item.ReportDate ??
+                        item.PlantDate ??
+                        (item.StartTime.HasValue
+                            ? DateOnly.FromDateTime(item.StartTime.Value)
+                            : (DateOnly?)null),
+                })
+                .Where(item =>
+                    item.ReportDate.HasValue &&
+                    item.ReportDate.Value >= from &&
+                    item.ReportDate.Value <= to)
+                .OrderBy(item => machineOrder.GetValueOrDefault(
+                    item.Item.MachineId,
+                    int.MaxValue))
+                .ThenBy(item => item.ReportDate)
+                .ThenBy(item => item.Item.StartTime)
+                .ToList();
+
+            if (comparisonItems.Count > 1_048_576 - firstDataRow + 1)
+            {
+                throw new ArgumentException(
+                    "Số lượng dữ liệu vượt quá giới hạn dòng của Excel.",
+                    nameof(items));
+            }
+
+            var row = firstDataRow;
+            var thinBorder = XLBorderStyleValues.Thin;
+
+            foreach (var comparisonItem in comparisonItems)
+            {
+                var item = comparisonItem.Item;
+                var actualTime = GetTotalTime(item);
+                var estimatedTime = item.EstimatedTime;
+                var values = new object?[]
+                {
+                    comparisonItem.ReportDate!.Value.ToDateTime(TimeOnly.MinValue),
+                    item.MachineName ?? item.MachineCode ?? string.Empty,
+                    GetPartTypeLabel(item.PartType),
+                    item.IndexCode ?? string.Empty,
+                    item.PartCode,
+                    actualTime,
+                    estimatedTime,
+                    actualTime.HasValue && estimatedTime.HasValue
+                        ? actualTime.Value - estimatedTime.Value
+                        : null,
+                };
+
+                for (var column = 1; column <= values.Length; column++)
+                {
+                    var cell = worksheet.Cell(row, column);
+                    if (values[column - 1] is not null)
+                    {
+                        cell.Value = XLCellValue.FromObject(values[column - 1]);
+                    }
+
+                    cell.Style.Font.FontName = "Arial";
+                    cell.Style.Font.FontSize = 10;
+                    cell.Style.Alignment.Horizontal =
+                        XLAlignmentHorizontalValues.Center;
+                    cell.Style.Alignment.Vertical =
+                        XLAlignmentVerticalValues.Center;
+                    cell.Style.Alignment.WrapText = true;
+                    cell.Style.Border.OutsideBorder = thinBorder;
+                }
+
+                worksheet.Cell(row, 1).Style.DateFormat.Format = "dd/MM/yyyy";
+                worksheet.Range(row, 6, row, 8)
+                    .Style.NumberFormat.Format = "+0.00;-0.00;0.00";
+                worksheet.Row(row).Height = 32;
+                row++;
+            }
+
+            worksheet.Column(1).Width = 16;
+            worksheet.Column(2).Width = 22;
+            worksheet.Column(3).Width = 22;
+            worksheet.Column(4).Width = 16;
+            worksheet.Column(5).Width = 14;
+            worksheet.Column(6).Width = 18;
+            worksheet.Column(7).Width = 20;
+            worksheet.Column(8).Width = 18;
+            worksheet.Row(6).Height = 28;
+            worksheet.Row(7).Height = 24;
+            worksheet.SheetView.FreezeRows(7);
+
+            var lastDataRow = Math.Max(firstDataRow, row - 1);
+            if (comparisonItems.Count > 0)
+            {
+                worksheet.Range(7, 1, lastDataRow, headers.Length)
+                    .SetAutoFilter();
+            }
+
+            worksheet.PageSetup.PageOrientation =
+                XLPageOrientation.Landscape;
+            worksheet.PageSetup.FitToPages(1, 0);
+            worksheet.PageSetup.SetRowsToRepeatAtTop(1, 7);
+            worksheet.PageSetup.PrintAreas.Clear();
+            worksheet.PageSetup.PrintAreas.Add($"A1:H{lastDataRow}");
+
+            using var outputStream = new MemoryStream();
+            workbook.SaveAs(outputStream);
+            return outputStream.ToArray();
         }
 
         private static double? GetTotalTime(PartProcessKPIResponse item)

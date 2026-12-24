@@ -58,6 +58,24 @@ export const downloadPartProcessReportAsync = async (
   );
 };
 
+export const downloadPartProcessComparisonAsync = async (
+  request: PartProcessReportRequest,
+): Promise<void> => {
+  const response = await apiClient.post<Blob>(
+    "/Report/part-processes/comparison/export",
+    request,
+    {
+      responseType: "blob",
+    },
+  );
+
+  downloadFileFromResponse(
+    response.data,
+    response.headers["content-disposition"],
+    `part-process-time-comparison-${request.from}-${request.to}.xlsx`,
+  );
+};
+
 const downloadFileFromResponse = (
   data: Blob,
   contentDisposition: string | undefined,

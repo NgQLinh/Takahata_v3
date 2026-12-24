@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting;
 using TAKAHATA.Contracts.Report;
 using TAKAHATA.Domain.MasterData;
 
@@ -17,5 +17,13 @@ namespace TAKAHATA.Application.Common.Interface.Services
            DateOnly from,
            DateOnly to,
            List<Machine> machines);
+
+        Task<byte[]> ExportPartProcessComparison(
+            IWebHostEnvironment environment,
+            IReadOnlyCollection<PartProcessKPIResponse> items,
+            DateOnly from,
+            DateOnly to,
+            List<Machine> machines,
+            string? machineKeyword);
     }
 }

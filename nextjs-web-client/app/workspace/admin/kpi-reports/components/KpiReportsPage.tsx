@@ -54,6 +54,7 @@ type RectangleProps = ComponentProps<typeof Rectangle>;
 
 import {
   downloadMachinesReportAsync,
+  downloadPartProcessComparisonAsync,
   downloadPartProcessReportAsync,
   searchMachinesReportAsync,
   searchPartProcessReportAsync,
@@ -222,6 +223,8 @@ export function KpiReportsPage() {
 
   const [exportingMachinesReport, setExportingMachinesReport] = useState(false);
   const [exportingProcessesReport, setExportingProcessesReport] =
+    useState(false);
+  const [exportingProcessComparison, setExportingProcessComparison] =
     useState(false);
 
   const [machinesKPI, setMachinesKPI] = useState<MachineKPI[]>([]);
@@ -431,6 +434,44 @@ export function KpiReportsPage() {
       toast.error("Không thể xuất báo cáo gia công.");
     } finally {
       setExportingProcessesReport(false);
+    }
+  }, [
+    processDateRange,
+    searchIndexOfProcessKeyword,
+    searchMachineOfProcessKeyword,
+    searchPartOfProcessKeyword,
+  ]);
+
+  const exportPartProcessComparison = useCallback(async () => {
+    const [from, to] = processDateRange ?? [];
+
+    if (!from || !to) {
+      toast.warning("Vui lòng chọn đầy đủ khoảng thời gian.");
+      return;
+    }
+
+    if (to.isBefore(from, "day")) {
+      toast.warning("Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.");
+      return;
+    }
+
+    try {
+      setExportingProcessComparison(true);
+
+      await downloadPartProcessComparisonAsync({
+        searchMachineKeyword: searchMachineOfProcessKeyword,
+        searchIndexKeyword: searchIndexOfProcessKeyword,
+        searchPartKeyword: searchPartOfProcessKeyword,
+        from: from.format("YYYY-MM-DD"),
+        to: to.format("YYYY-MM-DD"),
+      });
+
+      toast.success("Xuất file so sánh thời gian thành công.");
+    } catch (error) {
+      console.error("Failed to export part process time comparison:", error);
+      toast.error("Không thể xuất file so sánh thời gian.");
+    } finally {
+      setExportingProcessComparison(false);
     }
   }, [
     processDateRange,
@@ -1027,6 +1068,16 @@ export function KpiReportsPage() {
                     }
                   >
                     Xuất báo cáo
+                  </Button>
+                  <Button
+                    icon={<DownloadOutlined />}
+                    loading={exportingProcessComparison}
+                    onClick={() => void exportPartProcessComparison()}
+                    disabled={
+                      partProcessKPIs.length === 0 || loadingProcessesReport
+                    }
+                  >
+                    Xuất so sánh
                   </Button>
                 </Space>
               </div>

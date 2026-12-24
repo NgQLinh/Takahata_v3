@@ -127,5 +127,43 @@ namespace TAKAHATA.Api.Controllers
                 },
                async errors => Problem(errors));
         }
+
+        [HttpPost("part-processes/comparison/export")]
+        public async Task<IActionResult> PartProcessComparisonExport(
+            PartProcessReportQuery query,
+            CancellationToken cancellationToken)
+        {
+            if (query.To.Date < query.From.Date)
+            {
+                return BadRequest(
+                    "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.");
+            }
+
+            var result = await _sender.Send(query, cancellationToken);
+
+            return await result.MatchAsync<IActionResult>(
+                async r =>
+                {
+                    var machines = await _machineRepository.GetAsync() ?? [];
+                    var data = r.PartProcessKPIs ?? [];
+                    var from = DateOnly.FromDateTime(query.From);
+                    var to = DateOnly.FromDateTime(query.To);
+
+                    var fileBytes =
+                        await _kpiExcelExportService.ExportPartProcessComparison(
+                            _environment,
+                            data,
+                            from,
+                            to,
+                            machines.ToList(),
+                            query.SearchMachineKeyword);
+
+                    var fileName =
+                        $"part-process-time-comparison_{from:yyyyMMdd}_{to:yyyyMMdd}.xlsx";
+
+                    return File(fileBytes, ExcelContentType, fileName);
+                },
+                async errors => Problem(errors));
+        }
     }
 }
